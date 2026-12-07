@@ -55,8 +55,8 @@ def test_indexes_chats_and_draws_related_links(qtbot):
     assert set(store.embeddings()) == {s.id for s in store.sessions()}
     pairs = w.map.related_pairs()
     assert pairs, "expected related chats in the demo map"
-    parents = {(s.id, s.parent_id) for s in store.sessions()} | {(s.parent_id, s.id) for s in store.sessions()}
-    assert not (pairs & parents), "tree edges are never doubled by related links"
+    root = {s.id: store.ancestry(s.id)[0].id for s in store.sessions()}
+    assert all(root[a] != root[b] for a, b in pairs), "links only join different topics"
     assert w.map.related_btn.isVisibleTo(w.map)
 
 

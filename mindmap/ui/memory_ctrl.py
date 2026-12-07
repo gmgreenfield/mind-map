@@ -132,9 +132,17 @@ class MapMemory(QObject):
     def update_links(self) -> None:
         sessions = self.store.sessions()
         connected = [(s.id, s.parent_id) for s in sessions if s.parent_id is not None]
+        parent = {s.id: s.parent_id for s in sessions}
+
+        def root(sid: int) -> int:
+            while parent.get(sid) is not None:
+                sid = parent[sid]
+            return sid
+
+        topic_of = {s.id: root(s.id) for s in sessions}
         # Similarity scales differ between embedding models; an embedder may say its own.
         threshold = getattr(self.embedder, "link_threshold", memory.LINK_THRESHOLD)
-        self.w.map.set_related(memory.related_pairs(self.vectors(), connected, threshold))
+        self.w.map.set_related(memory.related_pairs(self.vectors(), connected, threshold, topic_of=topic_of))
         self.indexed.emit()
 
     # --- /ask ------------------------------------------------------------------------

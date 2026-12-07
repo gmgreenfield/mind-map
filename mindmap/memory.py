@@ -77,16 +77,24 @@ def related_pairs(
     connected: Iterable[tuple[int, int]] = (),
     threshold: float = LINK_THRESHOLD,
     per_node: int = LINKS_PER_NODE,
+    topic_of: dict[int, int] | None = None,
 ) -> list[tuple[int, int, float]]:
-    """Each chat's closest matches above the threshold, skipping chats already joined."""
+    """Each chat's closest matches above the threshold, skipping chats already joined.
+
+    With topic_of (chat -> root), only chats in different topics are linked: chats
+    in one tree share context, so they all look alike and the tree shows them anyway.
+    """
     skip = {frozenset(p) for p in connected}
     ids = sorted(vectors)
+
+    def allowed(a: int, b: int) -> bool:
+        if a == b or frozenset((a, b)) in skip:
+            return False
+        return topic_of is None or topic_of.get(a) != topic_of.get(b)
+
     best: dict[frozenset, float] = {}
     for a in ids:
-        scores = sorted(
-            ((dot(vectors[a], vectors[b]), b) for b in ids if b != a and frozenset((a, b)) not in skip),
-            reverse=True,
-        )
+        scores = sorted(((dot(vectors[a], vectors[b]), b) for b in ids if allowed(a, b)), reverse=True)
         for score, b in scores[:per_node]:
             if score >= threshold:
                 best[frozenset((a, b))] = score

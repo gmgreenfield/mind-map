@@ -109,3 +109,9 @@ def test_node_id_from_link():
     assert node_id_from_link("mindmap://node/12") == 12
     assert node_id_from_link("mindmap://node/x") is None
     assert node_id_from_link("https://example.com") is None
+
+
+def test_topic_of_limits_links_to_different_topics():
+    vecs = {1: normalise([1, 0]), 2: normalise([1, 0.05]), 3: normalise([1, 0.1])}
+    pairs = related_pairs(vecs, threshold=0.5, topic_of={1: 1, 2: 1, 3: 3})
+    assert {(a, b) for a, b, _ in pairs} == {(1, 3), (2, 3)}
