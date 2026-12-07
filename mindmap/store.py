@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS messages (
     content     TEXT NOT NULL,
     created_at  REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS embeddings (
+    session_id  INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    digest      TEXT NOT NULL,
+    vector      BLOB NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id);
 """
@@ -38,6 +43,8 @@ class Session:
     x: float
     y: float
     model: str | None = None  # "provider:name"; None means the default model
+    kind: str = "chat"  # "chat" or "agent"
+    folder: str | None = None  # agent's read-only folder
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,7 @@ class Message:
     session_id: int
     role: str
     content: str
+    kind: str | None = None  # None: normal chat; "tool": an agent's tool call and result
 
 
 class Store:
@@ -59,9 +67,18 @@ class Store:
 
     def _migrate(self) -> None:
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(sessions)")}
-        if "model" not in cols:  # maps made before model choice existed
-            with self.db:
-                self.db.execute("ALTER TABLE sessions ADD COLUMN model TEXT")
+        added = {
+            "model": "ALTER TABLE sessions ADD COLUMN model TEXT",
+            "kind": "ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'",
+            "folder": "ALTER TABLE sessions ADD COLUMN folder TEXT",
+        }
+        with self.db:
+            for col, sql in added.items():
+                if col not in cols:  # databases from older versions
+                    self.db.execute(sql)
+            msg_cols = {r[1] for r in self.db.execute("PRAGMA table_info(messages)")}
+            if "kind" not in msg_cols:
+                self.db.execute("ALTER TABLE messages ADD COLUMN kind TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -75,18 +92,20 @@ class Store:
         x: float = 0.0,
         y: float = 0.0,
         model: str | None = None,
+        kind: str = "chat",
+        folder: str | None = None,
     ) -> Session:
         with self.db:
             cur = self.db.execute(
-                "INSERT INTO sessions (parent_id, title, brief, x, y, model, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (parent_id, title, brief, x, y, model, time.time()),
+                "INSERT INTO sessions (parent_id, title, brief, x, y, model, kind, folder,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (parent_id, title, brief, x, y, model, kind, folder, time.time()),
             )
         return self.get_session(cur.lastrowid)
 
     def get_session(self, session_id: int) -> Session:
         row = self.db.execute(
-            "SELECT id, parent_id, title, brief, x, y, model FROM sessions WHERE id = ?",
+            "SELECT id, parent_id, title, brief, x, y, model, kind, folder FROM sessions WHERE id = ?",
             (session_id,),
         ).fetchone()
         if row is None:
@@ -95,13 +114,13 @@ class Store:
 
     def sessions(self) -> list[Session]:
         rows = self.db.execute(
-            "SELECT id, parent_id, title, brief, x, y, model FROM sessions ORDER BY id"
+            "SELECT id, parent_id, title, brief, x, y, model, kind, folder FROM sessions ORDER BY id"
         ).fetchall()
         return [Session(*r) for r in rows]
 
     def children(self, session_id: int) -> list[Session]:
         rows = self.db.execute(
-            "SELECT id, parent_id, title, brief, x, y, model FROM sessions"
+            "SELECT id, parent_id, title, brief, x, y, model, kind, folder FROM sessions"
             " WHERE parent_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
@@ -137,6 +156,10 @@ class Store:
                 "UPDATE sessions SET title = ? WHERE id = ?", (title, session_id)
             )
 
+    def set_brief(self, session_id: int, brief: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE sessions SET brief = ? WHERE id = ?", (brief, session_id))
+
     def set_model(self, session_id: int, model: str | None) -> None:
         with self.db:
             self.db.execute(
@@ -163,19 +186,40 @@ class Store:
             self.db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
     # --- messages -----------------------------------------------------
-    def add_message(self, session_id: int, role: str, content: str) -> Message:
+    def add_message(
+        self, session_id: int, role: str, content: str, kind: str | None = None
+    ) -> Message:
         with self.db:
             cur = self.db.execute(
-                "INSERT INTO messages (session_id, role, content, created_at)"
-                " VALUES (?, ?, ?, ?)",
-                (session_id, role, content, time.time()),
+                "INSERT INTO messages (session_id, role, content, kind, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (session_id, role, content, kind, time.time()),
             )
-        return Message(cur.lastrowid, session_id, role, content)
+        return Message(cur.lastrowid, session_id, role, content, kind)
 
     def messages(self, session_id: int) -> list[Message]:
         rows = self.db.execute(
-            "SELECT id, session_id, role, content FROM messages"
+            "SELECT id, session_id, role, content, kind FROM messages"
             " WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
         return [Message(*r) for r in rows]
+
+    # --- embeddings (map memory) ------------------------------------------------
+    def embedding(self, session_id: int) -> tuple[str, bytes] | None:
+        row = self.db.execute(
+            "SELECT digest, vector FROM embeddings WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def embeddings(self) -> dict[int, bytes]:
+        return dict(self.db.execute("SELECT session_id, vector FROM embeddings"))
+
+    def set_embedding(self, session_id: int, digest: str, vector: bytes) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT INTO embeddings (session_id, digest, vector) VALUES (?, ?, ?)"
+                " ON CONFLICT(session_id) DO UPDATE SET digest = excluded.digest,"
+                " vector = excluded.vector",
+                (session_id, digest, vector),
+            )

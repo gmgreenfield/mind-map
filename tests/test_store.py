@@ -123,3 +123,26 @@ def test_migrates_old_database_without_model_column(tmp_path):
     s.set_model(legacy.id, "local:x:y")
     assert s.get_session(legacy.id).model == "local:x:y"
     s.close()
+
+
+def test_agent_sessions_and_tool_messages(store):
+    a = store.create_session("agent", kind="agent", folder="/tmp/x")
+    got = store.get_session(a.id)
+    assert (got.kind, got.folder) == ("agent", "/tmp/x")
+    assert store.create_session("chat").kind == "chat"
+    store.add_message(a.id, "assistant", "read_file a.txt", kind="tool")
+    store.add_message(a.id, "assistant", "done")
+    assert [m.kind for m in store.messages(a.id)] == ["tool", None]
+    store.set_brief(a.id, "## Goal\nX")
+    assert store.get_session(a.id).brief == "## Goal\nX"
+
+
+def test_embeddings_upsert_and_cascade(store):
+    s = store.create_session("s")
+    assert store.embedding(s.id) is None
+    store.set_embedding(s.id, "d1", b"\x00\x01")
+    store.set_embedding(s.id, "d2", b"\x02")
+    assert store.embedding(s.id) == ("d2", b"\x02")
+    assert store.embeddings() == {s.id: b"\x02"}
+    store.delete_session(s.id)
+    assert store.embeddings() == {}
