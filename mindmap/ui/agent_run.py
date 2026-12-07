@@ -145,7 +145,7 @@ class AgentRun(QObject):
             self._summarise()
             return
         sid, sub = self.subtasks[index]
-        top = self.files.list_dir(".") if self.files else ""
+        top = self.files.tree() if self.files else ""
         self._transcript = [
             {"role": "system", "content": agent.step_system(self.brief, self.task, sub, self.files is not None, top)},
             {"role": "user", "content": "Begin."},

@@ -89,7 +89,7 @@ def test_parse_plan_and_fallback():
     assert plan == [Subtask("Prices", "find prices"), Subtask("Risks", "Risks")]
     assert parse_plan("I can't do JSON", "do the thing") == [Subtask("do the thing", "do the thing")]
     many = '{"subtasks": [' + ",".join('{"title": "t%d"}' % i for i in range(9)) + "]}"
-    assert len(parse_plan(many, "t")) == 4
+    assert len(parse_plan(many, "t")) == 3
 
 
 def test_parse_action():
@@ -116,3 +116,14 @@ def test_prompts_mention_task_and_tools():
     assert "read_file" not in step_system(None, "t", Subtask("A", "do a"), False, "")
     summary = summary_messages("t", [(Subtask("A", "a"), "found X")])
     assert "### A\nfound X" in summary[-1]["content"]
+
+
+def test_tree_lists_all_files(folder):
+    assert FileAccess(folder).tree().splitlines() == ["image.bin", "readme.txt", "notes/plan.md"]
+
+
+def test_missing_file_suggests_real_paths(folder):
+    with pytest.raises(FileAccessError, match="Did you mean: notes/plan.md"):
+        FileAccess(folder).read_file("plan.md")
+    with pytest.raises(FileAccessError, match="list_dir or search"):
+        FileAccess(folder).read_file("zzzz.qqq")

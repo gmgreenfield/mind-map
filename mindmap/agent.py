@@ -13,6 +13,7 @@ File access is read-only and confined to one folder the user picked.
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -66,10 +67,34 @@ class FileAccess:
                 break
         return "\n".join(entries) or "(empty folder)"
 
+    def files(self, limit: int = 500) -> list[str]:
+        """Every readable file, relative to the root (skipping hidden and build dirs)."""
+        out: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+            for name in sorted(filenames):
+                if not name.startswith("."):
+                    out.append(self._rel(Path(dirpath) / name))
+                    if len(out) >= limit:
+                        return out
+        return out
+
+    def tree(self, limit: int = 150) -> str:
+        """All file paths, so the model doesn't have to guess where things are."""
+        paths = self.files(limit + 1)
+        more = len(paths) > limit
+        return "\n".join(paths[:limit]) + (f"\n… (more than {limit} files; use search)" if more else "") or "(empty folder)"
+
     def read_file(self, rel: str) -> str:
         path = self._resolve(rel)
         if not path.is_file():
-            raise FileAccessError(f"{rel} is not a file")
+            close = difflib.get_close_matches(rel.strip().lstrip("/"), self.files(), n=3, cutoff=0.4)
+            by_name = [f for f in self.files() if Path(f).name == Path(rel).name and f not in close]
+            hint = close + by_name
+            raise FileAccessError(
+                f"{rel} is not a file"
+                + (f". Did you mean: {', '.join(hint)}?" if hint else ". Use list_dir or search to find it.")
+            )
         raw = path.read_bytes()[: MAX_FILE_CHARS * 4]
         if b"\x00" in raw[:4096]:
             raise FileAccessError(f"{rel} looks like a binary file")
@@ -154,7 +179,7 @@ def extract_json(text: str) -> object | None:
     return None
 
 
-def parse_plan(text: str, task: str, limit: int = 4) -> list[Subtask]:
+def parse_plan(text: str, task: str, limit: int = 3) -> list[Subtask]:
     data = extract_json(text)
     items = data.get("subtasks") if isinstance(data, dict) else None
     subtasks = []
@@ -200,7 +225,8 @@ def plan_messages(brief: str | None, task: str) -> list[dict]:
         {"role": "system", "content": "You plan work for a research agent. Reply with JSON only."},
         {"role": "user", "content": (
             f"{PLAN_MARKER}\n\n{context}TASK: {task}\n\n"
-            "Split the task into 2 to 4 independent parts that together complete it. "
+            "Split the task into 1 to 3 parts that together complete it, without overlap. "
+            "Use 1 part for a simple task. "
             'Reply with JSON only: {"subtasks": [{"title": "short title", '
             '"goal": "one sentence on what this part must find out or produce"}]}'
         )},
@@ -215,9 +241,10 @@ def step_system(brief: str | None, task: str, subtask: Subtask, has_files: bool,
         '{"tool": "read_file", "path": "relative/path.txt"}\n'
         '{"tool": "search", "query": "text to find"}\n'
         '{"answer": "your finished answer in Markdown"}\n'
-        "Read what you need, then answer. Base the answer on what you read; say when "
-        "the files don't contain something.\n\n"
-        f"Top of the folder:\n{top_level}"
+        "Read every file that could be relevant before answering. If a read fails, use "
+        "the suggested path, list_dir or search; don't give up after one failure. Base "
+        "the answer on what you read and quote specific facts (names, numbers).\n\n"
+        f"All files in the folder:\n{top_level}"
         if has_files
         else 'No files are available. Reply with JSON only: {"answer": "your finished answer in Markdown"}'
     )
