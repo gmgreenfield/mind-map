@@ -194,3 +194,37 @@ class MockLLMClient:
 
     def complete(self, messages: list[dict], temperature: float = 0.7) -> str:
         return "".join(self.stream_chat(messages, temperature))
+
+
+class MockEmbedder:
+    """Bag-of-words vectors (hashing trick): chats sharing words look related.
+
+    Lets --mock --demo and the tests exercise map memory with no model.
+    """
+
+    DIMS = 256
+    link_threshold = 0.3  # word-overlap scores run lower than a real embedding model's
+    STOP = {"the", "a", "an", "and", "or", "to", "of", "in", "for", "on", "is", "it", "be",
+            "with", "this", "that", "you", "your", "i", "my", "me", "we", "what", "how"}
+
+    def __init__(self):
+        self.calls = 0
+
+    def _vec(self, text: str) -> list[float]:
+        vec = [0.0] * self.DIMS
+        for word in re.findall(r"[a-z]{3,}", text.lower()):
+            if word not in self.STOP:
+                h = int(hashlib.md5(word.encode()).hexdigest(), 16)
+                vec[h % self.DIMS] += 1.0
+        return vec if any(vec) else [1.0] + [0.0] * (self.DIMS - 1)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        return [self._vec(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        self.calls += 1
+        return self._vec(text)
+
+    def close(self) -> None:
+        pass
