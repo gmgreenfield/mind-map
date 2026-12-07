@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import branching
+from ..agent import FileAccess, FileAccessError
 from ..commands import Command, CommandError, parse, unescape
 from ..layout import Point, nearest_in_direction, place_child
 from ..models import COMPANIES, DEFAULT_MODEL, ModelSpec
@@ -20,6 +21,8 @@ from ..store import Session, Store
 from .brief_dialog import BriefDialog
 from .chat_view import ChatView
 from . import style
+from .agent_dialog import setup_agent
+from .agent_run import AgentRun
 from .map_view import MapView
 from .model_picker import pick_model
 from .worker import StreamWorker
@@ -43,6 +46,9 @@ class MainWindow(QMainWindow):
         # Swappable in tests: (title, label, text) -> (text, ok) and (title, text) -> bool
         # (current ModelSpec) -> chosen ModelSpec or None; swappable in tests
         self.pick_model = lambda current: pick_model(current, self)
+        # (task, ModelSpec) -> (task, folder or None) or None; swappable in tests
+        self.agent_setup = lambda task, spec: setup_agent(task, spec, self)
+        self.agent_runs: dict[int, AgentRun] = {}
         self.last_model: ModelSpec = DEFAULT_MODEL
         self._status_html = ""
         self.ask_text = lambda title, label, text: QInputDialog.getText(
@@ -73,6 +79,7 @@ class MainWindow(QMainWindow):
         self.chat.renameRequested.connect(lambda: self.rename_session(self.current_id))
         self.chat.deleteRequested.connect(lambda: self.delete_session(self.current_id))
         self.chat.modelRequested.connect(lambda: self.choose_model(self.current_id))
+        self.chat.stopAgentRequested.connect(lambda: self.stop_agent(self.current_id))
 
         if not self.store.sessions():
             self.store.create_session(NEW_CHAT, x=0, y=0)
@@ -111,6 +118,7 @@ class MainWindow(QMainWindow):
         self.chat.show_session(
             self.store.ancestry(sid), self.store.messages(sid), self.partials.get(sid)
         )
+        self.chat.set_agent_running(self.agent_for(sid) is not None)
         self._update_chat_status()
 
     def back_to_map(self) -> None:
@@ -178,6 +186,17 @@ class MainWindow(QMainWindow):
         return True
 
     def create_branch(self, parent_id: int, title: str, brief: str) -> Session:
+        return self.add_branch_node(parent_id, title, brief, pivot=True)
+
+    def add_branch_node(
+        self,
+        parent_id: int,
+        title: str,
+        brief: str | None,
+        kind: str = "chat",
+        folder: str | None = None,
+        pivot: bool = True,
+    ) -> Session:
         parent = self.store.get_session(parent_id)
         grandparent = (
             self.store.get_session(parent.parent_id) if parent.parent_id is not None else None
@@ -195,9 +214,12 @@ class MainWindow(QMainWindow):
             x=x,
             y=y,
             model=parent.model,  # branches inherit the parent's model
+            kind=kind,
+            folder=folder,
         )
         self.map.add_node(child)
-        self.pivot_to(child.id)
+        if pivot:
+            self.pivot_to(child.id)
         return child
 
     def _exists(self, sid: int) -> bool:
@@ -243,6 +265,9 @@ class MainWindow(QMainWindow):
         if not self.confirm("Delete", f"Delete “{session.title}”{detail}? This can't be undone."):
             return False
 
+        for run in list(self.agent_runs.values()):
+            if not run.done and (run.ids & set(ids)):
+                run.cancel()
         for i in ids:
             worker = self.workers.pop(i, None)
             if worker is not None:
@@ -274,6 +299,8 @@ class MainWindow(QMainWindow):
             self.chat.clear_input()
             if cmd.name == "branch":
                 self.start_branch(cmd.arg)
+            elif cmd.name == "agent":
+                self.start_agent(cmd.arg)
             elif cmd.name == "parent":
                 parent_id = self.store.get_session(self.current_id).parent_id
                 if parent_id is None:
@@ -296,6 +323,9 @@ class MainWindow(QMainWindow):
             return
         if sid in self.workers:
             self.chat.flash("Still replying in this chat. Wait for it to finish.")
+            return
+        if self.agent_for(sid) is not None:
+            self.chat.flash("An agent is working in this branch. Wait for it, or press Stop agent.")
             return
         session = self.store.get_session(sid)
         if session.title == NEW_CHAT and not self.store.messages(sid):
@@ -363,6 +393,52 @@ class MainWindow(QMainWindow):
             return None
         return self.create_branch(parent.id, dialog.title() or topic, brief)
 
+    # --- agents ---------------------------------------------------------------------
+    def agent_for(self, sid: int | None) -> AgentRun | None:
+        """The running agent that owns this session, if any."""
+        for run in self.agent_runs.values():
+            if not run.done and sid in run.ids:
+                return run
+        return None
+
+    def start_agent(self, task: str) -> Session | None:
+        parent_id = self.current_id
+        if parent_id is None:
+            return None
+        setup = self.agent_setup(task, self.spec_for(parent_id))
+        if not setup:
+            return None
+        task, folder = setup
+        files = None
+        if folder:
+            try:
+                files = FileAccess(folder)
+            except FileAccessError as e:
+                self.chat.flash(f"Agent not started: {e}")
+                return None
+        node = self.add_branch_node(
+            parent_id, f"Agent: {task}", None, kind="agent", folder=folder, pivot=True
+        )
+        self.store.add_message(
+            node.id, "user", f"Task: {task}" + (f"\n\nFolder (read-only): `{folder}`" if folder else "")
+        )
+        run = AgentRun(self, node.id, task, files, parent_id)
+        run.finished.connect(self._agent_finished)
+        self.agent_runs[node.id] = run
+        run.start()
+        if self.current_id == node.id and self.in_chat():
+            self.refresh_chat()
+        return node
+
+    def stop_agent(self, sid: int | None) -> None:
+        run = self.agent_for(sid)
+        if run is not None:
+            run.cancel()
+
+    def _agent_finished(self, agent_id: int) -> None:
+        if self.current_id is not None and self._exists(self.current_id) and self.in_chat():
+            self.refresh_chat()
+
     def _track(self, worker: StreamWorker) -> None:
         """Hold a reference until the thread has fully stopped.
 
@@ -378,7 +454,8 @@ class MainWindow(QMainWindow):
         worker.finished.connect(release)
 
     def idle(self) -> bool:
-        return not self.workers and not self._background
+        running = any(not r.done for r in self.agent_runs.values())
+        return not self.workers and not self._background and not running
 
     def set_model_status(self, kind: str, text: str) -> None:
         colors = {"ready": "#3a9d5d", "busy": "#e0a030", "error": "#d9534f", "info": "#8a8f98"}
@@ -419,6 +496,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._status_timer.stop()
+        for run in self.agent_runs.values():
+            run.cancel()
         if self.server is not None and hasattr(self.server, "interrupt"):
             self.server.interrupt()  # free workers waiting for a model to load
         for w in [*self.workers.values(), *self._background]:
