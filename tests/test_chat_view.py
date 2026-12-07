@@ -187,3 +187,13 @@ def test_replies_are_labelled_with_the_model_name(qtbot):
     names = [r.findChild(type(v.crumbs), "role").text() for r in v.rows]
     assert names == ["You", "Claude Opus 5.5", "Claude Opus 5.5"]
     assert "Claude Opus 5.5 is thinking" in v.bubbles()[-1].label.text()
+
+
+def test_switching_sessions_leaves_no_ghost_rows(qtbot):
+    v = make(qtbot)
+    v.show()
+    v.show_session([sess(1, "a")], msgs(("user", "one"), ("assistant", "two")))
+    old = list(v.rows)
+    v.show_session([sess(2, "b")], msgs(("user", "three")))
+    assert all(not r.isVisible() for r in old)
+    assert [r.bubble.text for r in v.rows] == ["three"]

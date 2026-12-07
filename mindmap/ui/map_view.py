@@ -462,6 +462,7 @@ class MapView(QGraphicsView):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.hint.move(16, self.viewport().height() - self.hint.height() - 12)
+        self.related_btn.adjustSize()  # size after the stylesheet's padding applies
         self._place_status()
 
     def set_model_status(self, html_text: str) -> None:

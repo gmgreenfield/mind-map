@@ -463,6 +463,7 @@ class ChatView(QWidget):
     def _remove_row(self, row: MessageRow) -> None:
         self.rows.remove(row)
         self.list_layout.removeWidget(row)
+        row.hide()  # deleteLater waits for the event loop; don't leave a ghost on screen
         row.deleteLater()
 
     def _clear_rows(self) -> None:
