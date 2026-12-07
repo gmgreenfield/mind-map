@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QInputDialog,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import branching
+from .. import memory
 from ..agent import FileAccess, FileAccessError
 from ..commands import Command, CommandError, parse, unescape
 from ..layout import Point, nearest_in_direction, place_child
@@ -23,6 +25,7 @@ from .chat_view import ChatView
 from . import style
 from .agent_dialog import setup_agent
 from .agent_run import AgentRun
+from .memory_ctrl import MapMemory
 from .map_view import MapView
 from .model_picker import pick_model
 from .worker import StreamWorker
@@ -31,7 +34,7 @@ NEW_CHAT = "New chat"
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store: Store, client, server=None, parent=None):
+    def __init__(self, store: Store, client, server=None, parent=None, *, embedder=None, embed_server=None):
         super().__init__(parent)
         self.server = server
         self.setWindowTitle("Mind Map")
@@ -86,6 +89,15 @@ class MainWindow(QMainWindow):
         sessions = self.store.sessions()
         self.map.load(sessions)
         self.map.center_on_node(sessions[0].id)
+
+        self.memory = MapMemory(self, embedder, embed_server)
+        self.map.related_btn.setVisible(self.memory.enabled)
+        self._asks: set[int] = set()  # /ask nodes waiting for their sources
+        self._transforms: dict[int, object] = {}  # reply post-processing (citations)
+        if self.memory.enabled:
+            self.memory.update_links()
+            self.memory.schedule(500)
+        QShortcut(QKeySequence("Ctrl+K"), self.map, self._ask_from_map)
 
         self._status_timer = QTimer(self)
         self._status_timer.timeout.connect(self.poll_model_status)
@@ -252,6 +264,7 @@ class MainWindow(QMainWindow):
         self.map.set_title(sid, title)
         if self.in_chat() and self.current_id is not None:
             self.refresh_chat()  # breadcrumb may include it
+        self.memory.schedule()
         return True
 
     def delete_session(self, sid: int | None) -> bool:
@@ -275,6 +288,9 @@ class MainWindow(QMainWindow):
             self.partials.pop(i, None)
         self.store.delete_session(sid)
         self.map.remove_nodes(ids)
+        self._asks -= set(ids)
+        if self.memory.enabled:
+            self.memory.update_links()
 
         if self.current_id in ids:
             self.current_id = session.parent_id
@@ -301,6 +317,8 @@ class MainWindow(QMainWindow):
                 self.start_branch(cmd.arg)
             elif cmd.name == "agent":
                 self.start_agent(cmd.arg)
+            elif cmd.name == "ask":
+                self.ask_map(cmd.arg)
             elif cmd.name == "parent":
                 parent_id = self.store.get_session(self.current_id).parent_id
                 if parent_id is None:
@@ -321,7 +339,7 @@ class MainWindow(QMainWindow):
         sid = self.current_id
         if sid is None:
             return
-        if sid in self.workers:
+        if sid in self.workers or sid in self._asks:
             self.chat.flash("Still replying in this chat. Wait for it to finish.")
             return
         if self.agent_for(sid) is not None:
@@ -335,7 +353,12 @@ class MainWindow(QMainWindow):
         self.store.add_message(sid, "user", text.strip())
         self.chat.clear_input()
 
-        context = branching.chat_context(session.brief, self.store.messages(sid))
+        self._start_reply(sid, branching.chat_context(session.brief, self.store.messages(sid)))
+
+    def _start_reply(self, sid: int, context: list[dict], transform=None) -> None:
+        """Stream the session's model's reply into this session."""
+        if transform is not None:
+            self._transforms[sid] = transform
         worker = StreamWorker(self.client_for(sid), context)
         self.workers[sid] = worker
         self.partials[sid] = ""
@@ -355,13 +378,16 @@ class MainWindow(QMainWindow):
     def _finish_reply(self, sid: int, text: str) -> None:
         self.workers.pop(sid, None)
         self.partials.pop(sid, None)
+        transform = self._transforms.pop(sid, None)
+        self._asks.discard(sid)
         if not self._exists(sid):  # deleted while the model was replying
             return
         if text.strip():
-            self.store.add_message(sid, "assistant", text.strip())
+            self.store.add_message(sid, "assistant", transform(text) if transform else text.strip())
         self.map.set_busy(sid, False)
         if sid == self.current_id:
             self.refresh_chat()
+        self.memory.schedule()
 
     def _on_reply_done(self, sid: int, full: str) -> None:
         self._finish_reply(sid, full)
@@ -392,6 +418,51 @@ class MainWindow(QMainWindow):
             self.chat.flash("Branch not created: the handoff brief was empty.")
             return None
         return self.create_branch(parent.id, dialog.title() or topic, brief)
+
+    # --- map memory --------------------------------------------------------------------
+    def _ask_from_map(self) -> None:
+        question, ok = self.ask_text("Ask your map", "Question:", "")
+        if ok and question.strip():
+            self.ask_map(question.strip())
+
+    def ask_map(self, question: str) -> Session | None:
+        """Answer from all your chats, in a new node that links to its sources."""
+        if not self.memory.enabled:
+            self.chat.flash("Map memory isn't available, so /ask can't search your chats.")
+            return None
+        anchor = self.store.get_session(self.current_id) if self.current_id else None
+        occupied = [(s.x, s.y) for s in self.store.sessions()]
+        x, y = place_child((anchor.x, anchor.y) if anchor else (0.0, 0.0), occupied)
+        model = anchor.model if anchor else str(self.last_model)
+        node = self.store.create_session(
+            branching.title_from_text(f"Ask: {question}"), x=x, y=y, model=model
+        )
+        self.store.add_message(node.id, "user", question)
+        self.map.add_node(node)
+        self._asks.add(node.id)
+        self.partials[node.id] = ""
+        self.map.set_busy(node.id, True)
+        self.pivot_to(node.id)
+
+        def got_sources(sources, sid=node.id):
+            if sid not in self._asks or not self._exists(sid):
+                return
+            if not sources:
+                self.partials.pop(sid, None)
+                self._finish_reply(sid, "None of your chats seem related to that yet.")
+                return
+            self._start_reply(
+                sid,
+                memory.ask_messages(question, sources),
+                transform=lambda text, src=sources: memory.link_citations(text, src),
+            )
+
+        def failed(error, sid=node.id):
+            self.partials.pop(sid, None)
+            self._finish_reply(sid, f"Couldn't search your chats: {error}")
+
+        self.memory.find_sources(question, {node.id}, got_sources, failed)
+        return node
 
     # --- agents ---------------------------------------------------------------------
     def agent_for(self, sid: int | None) -> AgentRun | None:
@@ -436,6 +507,7 @@ class MainWindow(QMainWindow):
             run.cancel()
 
     def _agent_finished(self, agent_id: int) -> None:
+        self.memory.schedule()
         if self.current_id is not None and self._exists(self.current_id) and self.in_chat():
             self.refresh_chat()
 
@@ -455,7 +527,7 @@ class MainWindow(QMainWindow):
 
     def idle(self) -> bool:
         running = any(not r.done for r in self.agent_runs.values())
-        return not self.workers and not self._background and not running
+        return not self.workers and not self._background and not running and not self._asks
 
     def set_model_status(self, kind: str, text: str) -> None:
         colors = {"ready": "#3a9d5d", "busy": "#e0a030", "error": "#d9534f", "info": "#8a8f98"}
