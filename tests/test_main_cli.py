@@ -71,3 +71,19 @@ def test_self_check_runs(capsys):
     out = capsys.readouterr().out
     assert "anthropic SDK:" in out and "keyring backend:" in out
     assert code in (0, 1)
+
+
+def test_make_memory(monkeypatch):
+    from mindmap import __main__ as m
+    from mindmap.memory import EmbeddingClient
+    from mindmap.mock_llm import MockEmbedder
+    from mindmap.server import ModelServer
+
+    emb, srv = m.make_memory(parse_args(["--mock"]))
+    assert isinstance(emb, MockEmbedder) and srv is None
+    started = []
+    monkeypatch.setattr(ModelServer, "ensure_running", lambda self: started.append(self.port) or "started")
+    emb, srv = m.make_memory(parse_args([]))
+    assert isinstance(emb, EmbeddingClient) and started == [8081]
+    srv.close()
+    emb.close()

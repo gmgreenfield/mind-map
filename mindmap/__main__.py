@@ -78,6 +78,21 @@ def make_server(args: argparse.Namespace) -> ModelServer | None:
     return server
 
 
+def make_memory(args: argparse.Namespace):
+    """(embedder, embedding server) for map memory. The mock uses word overlap."""
+    if args.mock:
+        from .mock_llm import MockEmbedder
+
+        return MockEmbedder(), None
+    from .memory import EmbeddingClient
+    from .server import embedding_server
+
+    server = embedding_server()
+    if not args.no_server:
+        server.ensure_running()  # first run downloads ~145 MB
+    return EmbeddingClient(), server
+
+
 def self_check() -> int:
     """Used by the release build to catch packaging gaps (e.g. a missing backend)."""
     import anthropic
@@ -110,18 +125,21 @@ def main(argv: list[str] | None = None) -> int:
     store = open_store(args)
     server = make_server(args)
     client = make_client(args, server)
+    embedder, embed_server = make_memory(args)
     try:
-        window = MainWindow(store, client, server)
+        window = MainWindow(store, client, server, embedder=embedder, embed_server=embed_server)
         if args.mock:
-            window.setWindowTitle("Mind Map — mock Qwen")
-            window.set_model_status("info", "Mock Qwen")
+            window.setWindowTitle("Mind Map — mock model")
+            window.set_model_status("info", "Mock model")
         window.show()
         window.raise_()
         window.activateWindow()
         return app.exec()
     finally:
-        if server is not None:
-            server.close()  # stops llama-server only if we started it
+        for srv in (server, embed_server):
+            if srv is not None:
+                srv.close()  # stops a llama-server only if we started it
+        embedder.close()
         client.close()
         store.close()
 
