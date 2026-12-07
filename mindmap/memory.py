@@ -151,10 +151,10 @@ def link_citations(answer: str, sources: list[tuple[int, str, str]]) -> str:
             return f"[[{n}]]({NODE_LINK}{sources[n - 1][0]})"
         return m.group(0)
 
+    cited = {int(n) for n in re.findall(r"\[(\d+)\](?!\()", answer) if 1 <= int(n) <= len(sources)}
     linked = re.sub(r"\[(\d+)\](?!\()", repl, answer)
-    listing = "\n".join(
-        f"{i}. [{title}]({NODE_LINK}{sid})" for i, (sid, title, _t) in enumerate(sources, 1)
-    )
+    shown = [(i, s) for i, s in enumerate(sources, 1) if not cited or i in cited]
+    listing = "\n".join(f"{i}. [{title}]({NODE_LINK}{sid})" for i, (sid, title, _t) in shown)
     return f"{linked.strip()}\n\n**Sources**\n\n{listing}"
 
 

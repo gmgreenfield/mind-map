@@ -115,3 +115,11 @@ def test_topic_of_limits_links_to_different_topics():
     vecs = {1: normalise([1, 0]), 2: normalise([1, 0.05]), 3: normalise([1, 0.1])}
     pairs = related_pairs(vecs, threshold=0.5, topic_of={1: 1, 2: 1, 3: 3})
     assert {(a, b) for a, b, _ in pairs} == {(1, 3), (2, 3)}
+
+
+def test_sources_list_only_cited_ones():
+    three = SOURCES + [(11, "Other", "x")]
+    out = link_citations("Fits [2].", three)
+    assert out.endswith("**Sources**\n\n2. [Budget](mindmap://node/9)")
+    uncited = link_citations("No citations here.", three)
+    assert "3. [Other](mindmap://node/11)" in uncited
