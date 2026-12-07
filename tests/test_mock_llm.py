@@ -76,3 +76,17 @@ def test_streams_multiple_chunks_and_records_calls():
     chunks = list(c.stream_chat([{"role": "user", "content": "hello"}]))
     assert len(chunks) > 3
     assert len(c.calls) == 1
+
+
+def test_mock_plays_an_agent():
+    from mindmap import agent
+
+    c = MockLLMClient(delay=0)
+    plan = agent.parse_plan(c.complete(agent.plan_messages(None, "pick a roaster")), "t")
+    assert len(plan) == 2 and "pick a roaster" in plan[0].goal
+    first = agent.step_system(None, "t", plan[0], True, "a.md")
+    step = [{"role": "system", "content": first}, {"role": "user", "content": "Begin."}]
+    assert agent.parse_action(c.complete(step)).tool == "list_dir"
+    step += [{"role": "assistant", "content": "{}"}, {"role": "user", "content": "RESULT:\na.md"}]
+    assert agent.parse_action(c.complete(step)).is_answer
+    assert "mock report" in c.complete(agent.summary_messages("t", []))

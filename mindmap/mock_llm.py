@@ -8,10 +8,12 @@ conversation, so you can see context being handed to the child.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
 from collections.abc import Iterator
 
+from .agent import PLAN_MARKER, STEP_MARKER, SUMMARY_MARKER
 from .branching import BRIEF_INSTRUCTIONS
 
 _BRIEF_MARKER = BRIEF_INSTRUCTIONS.split("{topic}")[0][-60:]
@@ -146,6 +148,27 @@ def make_reply(messages: list[dict]) -> str:
     return reply
 
 
+def make_agent_reply(messages: list[dict]) -> str | None:
+    """Play an agent: plan two parts, look at the folder once, answer, report."""
+    text = "\n".join(m["content"] for m in messages)
+    if PLAN_MARKER in text:
+        task = re.search(r"TASK: (.+)", text)
+        topic = task.group(1).strip() if task else "the task"
+        return json.dumps({"subtasks": [
+            {"title": "Gather facts", "goal": f"Collect the facts needed for: {topic}"},
+            {"title": "Weigh options", "goal": f"Compare the options for: {topic}"},
+        ]})
+    if SUMMARY_MARKER in text:
+        return ("**Answer:** a mock report. A real model would combine the findings here.\n\n"
+                "- Facts were gathered in the first branch.\n- Options were compared in the second.")
+    if STEP_MARKER in text:
+        has_files = "All files in the folder" in text
+        if has_files and "RESULT:" not in text:
+            return json.dumps({"tool": "list_dir", "path": "."})
+        return json.dumps({"answer": "Mock finding: this is where the agent's answer for this part goes."})
+    return None
+
+
 class MockLLMClient:
     def __init__(self, delay: float = 0.03):
         self.delay = delay
@@ -157,7 +180,10 @@ class MockLLMClient:
     def stream_chat(self, messages: list[dict], temperature: float = 0.7) -> Iterator[str]:
         self.calls.append(messages)
         last = messages[-1]["content"] if messages else ""
-        if _BRIEF_MARKER in last:
+        agent_text = make_agent_reply(messages)
+        if agent_text is not None:
+            text = agent_text
+        elif _BRIEF_MARKER in last:
             text = make_brief(*parse_brief_request(last))
         else:
             text = make_reply(messages)
