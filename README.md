@@ -33,6 +33,14 @@ spatially:
 - **Children see only the brief**, not the parent's whole history. Each chat stays
   focused and its context stays small, which keeps replies fast and cheap and suits
   small local models.
+- **Agents that branch.** `/agent compare the roaster listings` hands a task to an agent.
+  It plans the work, opens a sub-branch for each part, reads files from a folder you
+  choose (read-only, never outside it), and writes a report. You watch the branches
+  appear on the map and can open any of them, or stop the agent.
+- **A map that remembers.** Every chat is indexed by a small embedding model running on
+  your Mac. Chats in different topics that cover the same ground get a dotted line
+  between them, and `/ask` (or ⌘K on the map) answers a question from all your chats,
+  with links back to the ones it used.
 - **The map is the interface.** No sidebars, no chat list. Click a node to zoom into
   it, press Esc to zoom out, drag branches around, and move between connected chats
   with ⌘ + arrow keys.
@@ -57,6 +65,7 @@ spatially:
 
 **Requirements:** a Mac. For local models you also need disk space and RAM to match the
 model you pick: the smallest suggested one is a ~2.5 GB download and runs in 8 GB of RAM.
+Map memory adds a ~145 MB embedding model, also local.
 Local models run on the CPU, so Intel Macs work (tested on an Intel i7 with macOS 26);
 Apple Silicon is faster. Cloud models only need an API key.
 
@@ -99,6 +108,9 @@ ln -sfn ~/.local/llama.cpp/llama-<build> ~/.local/llama.cpp/current
 | Back to the map | **Esc** or **‹ Map** |
 | New topic | Double-click empty space on the map, then pick a model |
 | Branch the current chat | `/branch <topic>` or **Branch** |
+| Hand a task to an agent | `/agent <task>`, then optionally pick a folder it may read |
+| Ask all your chats | `/ask <question>`, or **⌘K** on the map |
+| Hide related-chat lines | **Related links** button on the map |
 | Go to the parent | `/parent`, or click it in the breadcrumb |
 | Move to a connected chat | **⌘ + arrow** (when the message box is empty) |
 | Move a branch | Drag a node (its children follow). **⌥-drag** moves just that node |
@@ -121,14 +133,15 @@ capped and told to be brief, so a CPU-only Mac stays responsive.
 ## Development
 
 ```bash
-.venv/bin/pytest                         # ~200 tests, including UI tests (offscreen)
+.venv/bin/pytest                         # ~250 tests, including UI tests (offscreen)
 .venv/bin/python -m mindmap --mock --demo  # mock model + an example map
 scripts/build_app.sh                     # build dist/Mind Map.app
 .venv/bin/python scripts/make_demo.py docs # re-record the demo GIF
 ```
 
 The tests include end-to-end runs of the real window with a mock model: deep branch
-chains, concurrent replies, drag and reload from disk, and random sequences of user actions.
+chains, concurrent replies, full agent runs, map memory and /ask, drag and reload from
+disk, and random sequences of user actions.
 
 ```
 mindmap/
@@ -140,7 +153,9 @@ mindmap/
   keys.py         API keys in the macOS Keychain
   llm.py          streaming client for llama-server
   server.py       starts and stops llama-server
-  mock_llm.py     scripted model for tests and demos
+  agent.py        agent protocol and read-only folder access
+  memory.py       embeddings, related chats, /ask with citations
+  mock_llm.py     scripted model and embedder for tests and demos
   ui/             map, chat, brief dialog, main window
 ```
 
@@ -150,7 +165,8 @@ Built with [PySide6](https://doc.qt.io/qtforpython-6/), [llama.cpp](https://gith
 (MIT), the [Anthropic](https://github.com/anthropics/anthropic-sdk-python) and
 [OpenAI](https://github.com/openai/openai-python) Python SDKs, and
 [keyring](https://github.com/jaraco/keyring). The suggested local models are
-[Qwen3](https://github.com/QwenLM/Qwen3) (Apache 2.0).
+[Qwen3](https://github.com/QwenLM/Qwen3) (Apache 2.0); map memory uses
+[nomic-embed-text v1.5](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) (Apache 2.0).
 
 ## License
 

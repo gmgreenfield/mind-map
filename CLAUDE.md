@@ -117,4 +117,14 @@ Keep context small (server ctx 8192).
 - [x] Model choice per topic: local / Claude / ChatGPT (`models.py`,
   `providers.py`, `ui/model_picker.py`). Claude/OpenAI tested with fake SDK
   clients only — no API keys on this machine yet.
+- [x] Agent branches (`agent.py`, `ui/agent_run.py`, `ui/agent_dialog.py`):
+  `/agent <task>` → brief → plan (1-3 parts) → sub-branch per part with a JSON
+  action loop (list_dir/read_file/search, max 6 steps) over an optional
+  read-only folder → report. Same protocol on every provider (no native tool
+  calling). Real Qwen3 4B run: works, ~4 min; reasoning slips are model-bound.
+- [x] Map memory (`memory.py`, `ui/memory_ctrl.py`): nomic-embed-text v1.5 on a
+  second llama-server (port 8081, `--embedding`). Re-embeds changed chats by
+  digest. Dotted links only ACROSS topics (within a topic everything scores
+  0.72-0.83); threshold 0.68 measured on the demo map. `/ask` and ⌘K answer
+  from top-5 chats; citations become `mindmap://node/<id>` links.
 - Next ideas: reparent instead of deleting children; undo delete; notarized build
