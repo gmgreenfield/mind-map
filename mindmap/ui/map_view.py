@@ -60,6 +60,7 @@ class NodeItem(QGraphicsObject):
         self.title = session.title
         self.is_branch = session.brief is not None
         self.model_label = ModelSpec.parse(session.model).label
+        self.kind = session.kind
         self.view = view
         self.current = False
         self.busy = False
@@ -96,8 +97,9 @@ class NodeItem(QGraphicsObject):
         f.setWeight(QFont.Normal)
         painter.setFont(f)
         painter.setPen(t.subtext)
-        kind = "branch" if self.is_branch else "root"
-        sub = "thinking…" if self.busy else f"{kind} · {self.model_label}"
+        kind = "agent" if self.kind == "agent" else ("branch" if self.is_branch or self.parent_id else "root")
+        busy = "working…" if self.kind == "agent" else "thinking…"
+        sub = busy if self.busy else f"{kind} · {self.model_label}"
         sub = painter.fontMetrics().elidedText(sub, Qt.ElideRight, int(text_rect.width()))
         painter.drawText(rect.adjusted(14, 34, -14, -8), Qt.AlignLeft | Qt.AlignVCenter, sub)
 

@@ -283,6 +283,7 @@ class ChatView(QWidget):
     navigateRequested = Signal(str)
     renameRequested = Signal()
     modelRequested = Signal()
+    stopAgentRequested = Signal()
     deleteRequested = Signal()
 
     def __init__(self, parent=None):
@@ -326,6 +327,11 @@ class ChatView(QWidget):
         self.model_status.hide()
         top.addWidget(self.model_status)
         top.addWidget(self.menu_btn)
+        self.stop_btn = QPushButton("Stop agent")
+        self.stop_btn.setToolTip("Stop the agent working on this branch")
+        self.stop_btn.clicked.connect(self.stopAgentRequested)
+        self.stop_btn.hide()
+        top.addWidget(self.stop_btn)
         top.addWidget(self.branch_btn)
 
         # Brief + messages
@@ -410,7 +416,12 @@ class ChatView(QWidget):
         self._clear_rows()
         self.brief_card.set_brief(ancestry[-1].brief, expanded=not messages)
         for m in messages:
-            self._add_row(Bubble(m.role, m.content), m.role)
+            if m.kind == "tool":
+                bubble = Bubble("assistant", m.content)
+                bubble.setObjectName("toolBubble")
+                self._add_row(bubble, "assistant", name="Agent")
+            else:
+                self._add_row(Bubble(m.role, m.content), m.role)
         self._stick = True
         self.set_partial(partial)
 
@@ -434,8 +445,8 @@ class ChatView(QWidget):
                 self.partial_row.bubble.set_text(partial)
         self._update_empty_hint()
 
-    def _add_row(self, bubble: QFrame, role: str) -> MessageRow:
-        row = MessageRow(bubble, role, self.assistant_name)
+    def _add_row(self, bubble: QFrame, role: str, name: str | None = None) -> MessageRow:
+        row = MessageRow(bubble, role, name or self.assistant_name)
         bubble.setMaximumWidth(self._bubble_width())
         self.list_layout.insertWidget(self.list_layout.count() - 1, row)
         self.rows.append(row)
@@ -479,6 +490,10 @@ class ChatView(QWidget):
         self.assistant_name = label
         self.model_btn.setText(f"{label}  ▾")
         self.model_btn.setProperty("cloud", cloud)
+
+    def set_agent_running(self, running: bool) -> None:
+        self.stop_btn.setVisible(running)
+        self.branch_btn.setEnabled(not running)
 
     def set_model_status(self, html_text: str) -> None:
         self.model_status.setText(html_text)

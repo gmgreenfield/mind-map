@@ -125,6 +125,12 @@ def stylesheet(p: Palette) -> str:
         border-radius: 16px;
     }}
     QFrame#thinkingBubble QLabel {{ color: {p.subtext}; font-style: italic; }}
+    QFrame#toolBubble {{
+        background: transparent;
+        border: 1px dashed {p.border};
+        border-radius: 10px;
+    }}
+    QFrame#toolBubble QLabel {{ color: {p.subtext}; font-size: 12px; }}
     QLabel#role {{ color: {p.subtext}; font-size: 11px; font-weight: 600; }}
 
     QFrame#codeBlock {{
