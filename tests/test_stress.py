@@ -75,7 +75,7 @@ def check_invariants(w, store):
 def test_demo_map_renders(app):
     w, store, _ = app
     check_invariants(w, store)
-    assert len(w.map.nodes) == count(COFFEE) + count(KYOTO) == 13
+    assert len(w.map.nodes) == count(COFFEE) + count(KYOTO) == 14
 
 
 def test_deep_branch_chain_carries_context(app, qtbot):

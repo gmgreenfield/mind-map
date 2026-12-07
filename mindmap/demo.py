@@ -269,6 +269,25 @@ KYOTO = Node(
                 ["Couple on their first trip to Japan; food is the top priority."],
                 ["Which dishes?", "What needs booking?"],
             ),
+            children=[
+                Node(
+                    "Specialty coffee in Kyoto",
+                    [
+                        ("user", "We're both into specialty coffee. Any roasters worth visiting?"),
+                        ("assistant", "Kyoto has a strong specialty scene. Look for small roasteries "
+                                      "that roast on site: you can usually see the drum roaster from "
+                                      "the counter and buy fresh beans by the bag. Ask what they're "
+                                      "roasting that week, how they source green coffee, and whether "
+                                      "they sell wholesale to cafés nearby. Pour-over bars near "
+                                      "Higashiyama make a good mid-morning stop between temples."),
+                    ],
+                    brief=brief(
+                        "Find specialty coffee roasters to visit in Kyoto.",
+                        ["Couple who love specialty coffee and food."],
+                        ["Which roasteries?", "Where do they fit in the days?"],
+                    ),
+                ),
+            ],
         ),
     ],
 )
