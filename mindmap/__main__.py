@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from .llm import DEFAULT_BASE_URL, LLMClient
+from .models import DEFAULT_MODEL
 from .providers import ModelRouter
 from .server import ModelServer
 from .store import Store
@@ -71,7 +72,7 @@ def make_client(args: argparse.Namespace, server: ModelServer | None = None):
 def make_server(args: argparse.Namespace) -> ModelServer | None:
     if args.mock:
         return None
-    server = ModelServer()
+    server = ModelServer(model=os.environ.get("MINDMAP_MODEL", DEFAULT_MODEL.name))
     if not args.no_server:
         server.ensure_running()
     return server

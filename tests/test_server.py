@@ -80,9 +80,23 @@ def test_find_binary_uses_bundle(tmp_path, monkeypatch):
     assert find_binary() == b
 
 
-def test_model_env_override(tmp_path, monkeypatch):
+def test_model_env_override(monkeypatch):
+    from mindmap import __main__ as m
+
     monkeypatch.setenv("MINDMAP_MODEL", "x/y:Q8")
-    assert "x/y:Q8" in ModelServer(log_dir=tmp_path).command(tmp_path / "bin")
+    monkeypatch.setattr(m.ModelServer, "ensure_running", lambda self: "started")
+    s = m.make_server(m.parse_args([]))
+    assert s.model == "x/y:Q8"
+    s.close()
+
+
+def test_embedding_server_command(tmp_path):
+    from mindmap.server import embedding_server
+
+    cmd = embedding_server(log_dir=tmp_path).command(tmp_path / "bin")
+    assert "--embedding" in cmd and "--jinja" not in cmd
+    assert cmd[cmd.index("--port") + 1] == "8081"
+    assert "nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0" in cmd
 
 
 # --- model switching ---------------------------------------------------------------

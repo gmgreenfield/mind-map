@@ -69,13 +69,16 @@ class ModelServer:
         binary: Path | None = None,
         log_dir: Path = LOG_DIR,
         transport: httpx.BaseTransport | None = None,
+        extra_args: list[str] | None = None,
+        log_name: str = "llama-server.log",
     ):
         self.port = port
-        self.model = os.environ.get("MINDMAP_MODEL", model)
+        self.model = model
         self.ctx = ctx
         self.threads = threads
         self.binary = binary
-        self.log_path = log_dir / "llama-server.log"
+        self.extra_args = extra_args or ["--jinja"]
+        self.log_path = log_dir / log_name
         self.proc: subprocess.Popen | None = None
         self.missing = False  # no llama-server binary found
         self._lock = threading.Lock()
@@ -112,7 +115,7 @@ class ModelServer:
             "--port", str(self.port),
             "--ctx-size", str(self.ctx),
             "--threads", str(self.threads or default_threads()),
-            "--jinja",
+            *self.extra_args,
         ]
 
     # --- control --------------------------------------------------------------
@@ -188,3 +191,18 @@ class ModelServer:
         self.interrupt()
         self.stop()
         self.http.close()
+
+
+def embedding_server(**kwargs) -> ModelServer:
+    """A second llama-server, serving the small embedding model for map memory."""
+    from .memory import EMBED_MODEL, EMBED_PORT
+
+    return ModelServer(
+        port=EMBED_PORT,
+        model=EMBED_MODEL,
+        ctx=2048,
+        threads=2,  # leave the cores for the chat model
+        extra_args=["--embedding", "--batch-size", "2048", "--ubatch-size", "2048"],
+        log_name="llama-embeddings.log",
+        **kwargs,
+    )
