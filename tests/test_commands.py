@@ -32,3 +32,10 @@ def test_double_slash_escapes():
     assert parse("//branch not a command") is None
     assert unescape("//branch not a command") == "/branch not a command"
     assert unescape("normal") == "normal"
+
+
+def test_agent_and_ask_need_an_argument():
+    assert parse("/agent compare roasters") == Command("agent", "compare roasters")
+    assert parse("/ask what did I decide?") == Command("ask", "what did I decide?")
+    assert "Usage: /agent" in parse("/agent").message
+    assert "Usage: /ask" in parse("/ask ").message

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Command:
-    name: str  # "branch" | "parent" | "map" | "unknown"
+    name: str  # "branch" | "agent" | "ask" | "parent" | "map"
     arg: str = ""
 
 
@@ -16,7 +16,12 @@ class CommandError:
     message: str
 
 
-KNOWN = {"branch", "parent", "map"}
+KNOWN = {"branch", "agent", "ask", "parent", "map"}
+USAGE = {
+    "branch": "Usage: /branch <topic to explore in the new session>",
+    "agent": "Usage: /agent <task for the agent to work on>",
+    "ask": "Usage: /ask <question to answer from all your chats>",
+}
 
 
 def parse(text: str) -> Command | CommandError | None:
@@ -28,9 +33,11 @@ def parse(text: str) -> Command | CommandError | None:
     name = head.lower()
     arg = rest.strip()
     if name not in KNOWN:
-        return CommandError(f"Unknown command /{head}. Try /branch <topic>, /parent or /map.")
-    if name == "branch" and not arg:
-        return CommandError("Usage: /branch <topic to explore in the new session>")
+        return CommandError(
+            f"Unknown command /{head}. Try /branch, /agent, /ask, /parent or /map."
+        )
+    if name in USAGE and not arg:
+        return CommandError(USAGE[name])
     return Command(name, arg)
 
 
