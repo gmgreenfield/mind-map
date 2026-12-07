@@ -128,3 +128,17 @@ Keep context small (server ctx 8192).
   0.72-0.83); threshold 0.68 measured on the demo map. `/ask` and ⌘K answer
   from top-5 chats; citations become `mindmap://node/<id>` links.
 - Next ideas: reparent instead of deleting children; undo delete; notarized build
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for gmgreenfield/mind-map (via `gh`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default labels: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
