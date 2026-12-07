@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
     QLabel,
+    QPushButton,
 )
 
 from ..models import ModelSpec
@@ -159,6 +160,29 @@ class EdgeItem(QGraphicsPathItem):
         self.setPath(path)
 
 
+class RelatedItem(QGraphicsPathItem):
+    """A dotted line between two chats that map memory found to be related."""
+
+    def __init__(self, a: NodeItem, b: NodeItem, score: float, theme: Theme):
+        super().__init__()
+        self.a, self.b, self.score = a, b, score
+        self.setZValue(-1)
+        color = QColor(theme.accent)
+        color.setAlpha(110)
+        self.setPen(QPen(color, 1.6, Qt.DotLine, Qt.RoundCap))
+        self.setToolTip(f"Related ({score:.0%} similar)")
+        self.update_path()
+
+    def update_path(self) -> None:
+        p1, p2 = self.a.pos(), self.b.pos()
+        mid = (p1 + p2) / 2
+        # Bow the line a little so it never hides under a tree edge.
+        bow = QPointF(-(p2.y() - p1.y()), p2.x() - p1.x()) * 0.12
+        path = QPainterPath(p1)
+        path.quadTo(mid + bow, p2)
+        self.setPath(path)
+
+
 class MapView(QGraphicsView):
     nodeActivated = Signal(int)
     nodesMoved = Signal(list)  # [(id, x, y), ...]
@@ -181,6 +205,8 @@ class MapView(QGraphicsView):
         self.setFrameShape(QGraphicsView.NoFrame)
         self.nodes: dict[int, NodeItem] = {}
         self.edges: list[EdgeItem] = []
+        self.related: list[RelatedItem] = []
+        self.show_related = True
         self._anim: QVariantAnimation | None = None
 
         self.hint = QLabel(
@@ -193,6 +219,14 @@ class MapView(QGraphicsView):
         )
         self.hint.adjustSize()
 
+        self.related_btn = QPushButton("Related links", self)
+        self.related_btn.setCheckable(True)
+        self.related_btn.setChecked(True)
+        self.related_btn.setToolTip("Dotted lines join chats that map memory finds related (⌘K asks your map)")
+        self.related_btn.toggled.connect(self.set_show_related)
+        self.related_btn.move(16, 12)
+        self.related_btn.adjustSize()
+
         self.model_status = QLabel(self)
         self.model_status.setTextFormat(Qt.RichText)
         self.model_status.setStyleSheet(
@@ -203,6 +237,7 @@ class MapView(QGraphicsView):
     # --- model -------------------------------------------------------------
     def load(self, sessions: list[Session]) -> None:
         self._scene.clear()
+        self.related.clear()
         self.nodes.clear()
         self.edges.clear()
         for s in sessions:
@@ -227,8 +262,31 @@ class MapView(QGraphicsView):
             self._scene.addItem(edge)
             self.edges.append(edge)
 
+    def set_related(self, pairs: list[tuple[int, int, float]]) -> None:
+        for item in self.related:
+            self._scene.removeItem(item)
+        self.related = [
+            RelatedItem(self.nodes[a], self.nodes[b], score, self.theme)
+            for a, b, score in pairs
+            if a in self.nodes and b in self.nodes
+        ]
+        for item in self.related:
+            item.setVisible(self.show_related)
+            self._scene.addItem(item)
+
+    def set_show_related(self, show: bool) -> None:
+        self.show_related = show
+        for item in self.related:
+            item.setVisible(show)
+
+    def related_pairs(self) -> set[tuple[int, int]]:
+        return {(r.a.session_id, r.b.session_id) for r in self.related}
+
     def remove_nodes(self, ids: list[int]) -> None:
         gone = set(ids)
+        for item in [r for r in self.related if r.a.session_id in gone or r.b.session_id in gone]:
+            self._scene.removeItem(item)
+            self.related.remove(item)
         for edge in [e for e in self.edges if e.a.session_id in gone or e.b.session_id in gone]:
             self._scene.removeItem(edge)
             self.edges.remove(edge)
@@ -270,7 +328,7 @@ class MapView(QGraphicsView):
         ids = self.subtree(session_id) if subtree else [session_id]
         for sid in ids:
             self.nodes[sid].moveBy(dx, dy)
-        for e in self.edges:
+        for e in [*self.edges, *self.related]:
             e.update_path()
 
     def finish_drag(self, session_id: int, subtree: bool = True) -> None:

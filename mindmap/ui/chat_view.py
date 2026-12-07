@@ -5,8 +5,8 @@ from __future__ import annotations
 import html
 import re
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut, QTextDocument
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut, QTextDocument
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..memory import node_id_from_link
 from ..store import Message, Session
 from . import style
 
@@ -68,7 +69,7 @@ def _md_label(text: str) -> QLabel:
     label.setTextFormat(Qt.RichText)
     label.setWordWrap(True)
     label.setTextInteractionFlags(Qt.TextBrowserInteraction)
-    label.setOpenExternalLinks(True)
+    label.setOpenExternalLinks(False)  # Bubble routes links: chat links vs web links
     label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
     label.setText(text.strip())
     return label
@@ -117,6 +118,8 @@ class CodeBlock(QFrame):
 class Bubble(QFrame):
     """One message. Re-renders in place while text streams in."""
 
+    linkActivated = Signal(str)
+
     def __init__(self, role: str, text: str = ""):
         super().__init__()
         self.role = role
@@ -144,6 +147,8 @@ class Bubble(QFrame):
         self._parts = []
         for kind, content, lang in segments:
             widget = CodeBlock(content, lang) if kind == "code" else _md_label(content)
+            if kind != "code":
+                widget.linkActivated.connect(self.linkActivated)
             self._layout.addWidget(widget)
             self._parts.append((kind, widget))
 
@@ -449,6 +454,8 @@ class ChatView(QWidget):
         row = MessageRow(bubble, role, name or self.assistant_name)
         bubble.setMaximumWidth(self._bubble_width())
         self.list_layout.insertWidget(self.list_layout.count() - 1, row)
+        if isinstance(bubble, Bubble):
+            bubble.linkActivated.connect(self._on_link)
         self.rows.append(row)
         self._update_empty_hint()
         return row
@@ -490,6 +497,13 @@ class ChatView(QWidget):
         self.assistant_name = label
         self.model_btn.setText(f"{label}  ▾")
         self.model_btn.setProperty("cloud", cloud)
+
+    def _on_link(self, url: str) -> None:
+        sid = node_id_from_link(url)
+        if sid is not None:
+            self.sessionRequested.emit(sid)
+        else:
+            QDesktopServices.openUrl(QUrl(url))
 
     def set_agent_running(self, running: bool) -> None:
         self.stop_btn.setVisible(running)
